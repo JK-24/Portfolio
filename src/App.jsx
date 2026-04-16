@@ -2,6 +2,7 @@ import { Canvas } from "@react-three/fiber"
 import { Grid } from "@react-three/drei"
 import { ScrollControls } from "@react-three/drei"
 import Car from "./components/Car"
+import World from "./components/world"
 
 
 export default function App() {
@@ -38,6 +39,9 @@ export default function App() {
         {/* CAR */}
         <Car />
       </ScrollControls>
+
+      {/* WORLD */}
+      <World />
     </Canvas>
   )
 }
