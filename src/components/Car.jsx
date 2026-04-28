@@ -1,9 +1,10 @@
 import { useRef, useEffect } from "react"
 import { useFrame } from "@react-three/fiber"
 import { useGLTF, useScroll } from "@react-three/drei"
+import { RigidBody } from "@react-three/rapier"
 import * as THREE from "three"
 
-// Load model
+// 🚗 Model
 function CarModel() {
   const { scene } = useGLTF("/models/Convertible.glb")
   return (
@@ -22,9 +23,14 @@ export default function Car() {
   const scroll = useScroll()
   const lastScroll = useRef(0)
 
-  // 🔥 NEW (fix snapping)
   const scrollBase = useRef(0)
   const wasDriving = useRef(false)
+
+  const carHeight = useRef(0)
+
+  // 🌍 Raycasting
+  const raycaster = useRef(new THREE.Raycaster())
+  const down = new THREE.Vector3(0, -1, 0)
 
   const keys = useRef({
     w: false,
@@ -33,19 +39,41 @@ export default function Car() {
     d: false,
   })
 
+  // ======================
+  // 🎮 Keyboard Controls
+  // ======================
   useEffect(() => {
-    const down = (e) => (keys.current[e.key.toLowerCase()] = true)
-    const up = (e) => (keys.current[e.key.toLowerCase()] = false)
+    const downHandler = (e) => (keys.current[e.key.toLowerCase()] = true)
+    const upHandler = (e) => (keys.current[e.key.toLowerCase()] = false)
 
-    window.addEventListener("keydown", down)
-    window.addEventListener("keyup", up)
+    window.addEventListener("keydown", downHandler)
+    window.addEventListener("keyup", upHandler)
 
     return () => {
-      window.removeEventListener("keydown", down)
-      window.removeEventListener("keyup", up)
+      window.removeEventListener("keydown", downHandler)
+      window.removeEventListener("keyup", upHandler)
     }
   }, [])
 
+  // ======================
+  // 📏 Compute Car Height
+  // ======================
+  useEffect(() => {
+    if (!carRef.current) return
+
+    const box = new THREE.Box3().setFromObject(carRef.current)
+    const size = new THREE.Vector3()
+
+    box.getSize(size)
+
+    carHeight.current = size.y / 2
+
+    console.log("🚗 Car half height:", carHeight.current)
+  }, [])
+
+  // ======================
+  // 🔄 Frame Loop
+  // ======================
   useFrame((state, delta) => {
     if (!carRef.current) return
 
@@ -59,6 +87,7 @@ export default function Car() {
 
     const pathLength = 50
 
+    // Sync scroll mode
     if (wasDriving.current && !isDriving) {
       scrollBase.current =
         carRef.current.position.z / -pathLength - scrollOffset
@@ -67,21 +96,17 @@ export default function Car() {
     wasDriving.current = isDriving
 
     // ======================
-    //  SCROLL MODE
+    // 🚗 SCROLL MODE
     // ======================
     if (!isDriving) {
-      // how much scroll changed this frame
       const scrollDelta = scrollOffset - lastScroll.current
       lastScroll.current = scrollOffset
 
-      // speed factor (adjust later)
       const scrollSpeed = 50
 
-      // get forward direction of car
       const forward = new THREE.Vector3(0, 0, -1)
       forward.applyQuaternion(carRef.current.quaternion)
 
-      // move car forward
       carRef.current.position.add(
         forward.multiplyScalar(scrollDelta * scrollSpeed)
       )
@@ -95,13 +120,11 @@ export default function Car() {
       const maxSpeed = 8
       const friction = 5
 
-      // ACCELERATION
       if (keys.current.w) {
         velocity.current += acceleration * delta
       } else if (keys.current.s) {
         velocity.current -= acceleration * delta
       } else {
-        // FRICTION
         if (velocity.current > 0) {
           velocity.current -= friction * delta
           if (velocity.current < 0) velocity.current = 0
@@ -111,13 +134,11 @@ export default function Car() {
         }
       }
 
-      // CLAMP SPEED
       velocity.current = Math.max(
         -maxSpeed,
         Math.min(maxSpeed, velocity.current)
       )
 
-      // ROTATION (only when moving)
       const turnSpeed = 2
 
       if (Math.abs(velocity.current) > 0.1) {
@@ -130,7 +151,6 @@ export default function Car() {
           carRef.current.rotation.y -= turnSpeed * turnFactor * delta
       }
 
-      // MOVE FORWARD
       const forward = new THREE.Vector3(0, 0, -1)
       forward.applyQuaternion(carRef.current.quaternion)
 
@@ -140,12 +160,44 @@ export default function Car() {
     }
 
     // ======================
-    // 🎥 CAMERA (always runs)
+    // 🌍 TERRAIN FOLLOW
+    // ======================
+    const origin = carRef.current.position.clone()
+    origin.y += 5
+
+    raycaster.current.set(origin, down)
+
+    const world = state.scene.getObjectByName("WORLD")
+
+    let intersects = []
+
+    if (world) {
+      intersects = raycaster.current.intersectObject(world, true)
+    }
+
+    for (let hit of intersects) {
+      // ignore hits above car (trees etc.)
+      if (hit.point.y < carRef.current.position.y + 1) {
+        const targetY = hit.point.y + carHeight.current + 0.5
+
+        carRef.current.position.y = THREE.MathUtils.lerp(
+          carRef.current.position.y,
+          targetY,
+          0.15
+        )
+        break
+      }
+    }
+
+    // ======================
+    // 🎥 CAMERA
     // ======================
     const cameraOffset = new THREE.Vector3(0, 5, 10)
     cameraOffset.applyQuaternion(carRef.current.quaternion)
 
-    const cameraPosition = carRef.current.position.clone().add(cameraOffset)
+    const cameraPosition = carRef.current.position
+      .clone()
+      .add(cameraOffset)
 
     state.camera.position.lerp(cameraPosition, 0.1)
 
@@ -156,8 +208,10 @@ export default function Car() {
   })
 
   return (
-    <mesh ref={carRef} position={[0, 0.5, 0]}>
-      <CarModel />
-    </mesh>
+    <RigidBody colliders="cuboid" position={[0, 3, 0]}>
+      <mesh ref={carRef}>
+        <CarModel />
+      </mesh>
+    </RigidBody>
   )
 }
